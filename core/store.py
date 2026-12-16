@@ -33,6 +33,7 @@ runners racing on the same queue can never both send the same item.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import uuid
 from dataclasses import dataclass, field
@@ -91,6 +92,42 @@ class IllegalTransition(StoreError):
             f"'{current}': {allowed}."
         )
         self.item_id, self.current, self.to = item_id, current, to
+
+
+_SQL_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+#: columns ``Store.list_items`` can sort on.
+ITEM_SORT_COLUMNS = frozenset({
+    "rowid", "id", "kind", "source", "external_id", "intent", "confidence",
+    "review_status", "assigned_to", "created_at", "updated_at", "sent_at", "unique_key",
+})
+
+
+def sql_name(name: str) -> str:
+    """Return ``name`` when it is a plain table or column name, else raise.
+
+    SQLite cannot bind a table or column name as a ``?`` parameter. Pass every
+    such name through here before it goes into a statement.
+    """
+    if not isinstance(name, str) or not _SQL_NAME.fullmatch(name):
+        raise StoreError(f"not a plain table or column name: {name!r}")
+    return name
+
+
+def _order_by(order: str) -> str:
+    """Rebuild a sort such as ``"created_at DESC, id"`` from known columns only."""
+    parts = []
+    for part in order.split(","):
+        words = part.split()
+        column = words[0].lower() if words else ""
+        direction = words[1].upper() if len(words) == 2 else "ASC"
+        if (len(words) not in (1, 2) or column not in ITEM_SORT_COLUMNS
+                or direction not in ("ASC", "DESC")):
+            raise StoreError(
+                f"cannot sort items by {order!r}. Use one of: "
+                f"{', '.join(sorted(ITEM_SORT_COLUMNS))}, then ASC or DESC.")
+        parts.append(f"{column} {direction}")
+    return ", ".join(parts)
 
 
 def utcnow() -> str:
@@ -399,7 +436,7 @@ class Store:
         sql = "SELECT * FROM items"
         if where:
             sql += " WHERE " + " AND ".join(where)
-        sql += f" ORDER BY {order} LIMIT ?"
+        sql += f" ORDER BY {_order_by(order)} LIMIT ?"
         params.append(int(limit))
         return [Item.from_row(r) for r in self.db.execute(sql, params).fetchall()]
 
