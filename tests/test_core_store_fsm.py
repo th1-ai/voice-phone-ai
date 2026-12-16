@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from core.store import IllegalTransition, Store
+from core.store import IllegalTransition, Store, StoreError, sql_name
 
 
 @pytest.fixture()
@@ -168,3 +168,34 @@ def test_empty_systems_used_means_no_sample_warning(tmp_path, monkeypatch):
     (cfg / "agent.yaml").write_text("systems_used: []\n", encoding="utf-8")
     monkeypatch.setenv("AGENT_CONFIG_DIR", str(cfg))
     assert sample_data_warning(load_settings(provider="mock", mode="shadow")) is None
+
+
+def test_list_items_sorts_on_known_columns(store):
+    for ref in ("b", "c", "a"):
+        store.upsert_item("email", ref)
+
+    def refs(**kw):
+        return [i.external_id for i in store.list_items(**kw)]
+
+    assert refs(order="external_id") == ["a", "b", "c"]
+    assert refs(order="external_id desc") == ["c", "b", "a"]
+    assert refs(order="kind ASC, external_id DESC") == ["c", "b", "a"]
+    assert refs(order="rowid ASC") == ["b", "c", "a"]
+    assert len(refs()) == 3
+
+
+@pytest.mark.parametrize("order", [
+    "", "nope", "created_at SIDEWAYS", "created_at ASC,", "created_at ASC NULLS",
+    "length(id)", "created_at; SELECT 1", "(SELECT 1)",
+])
+def test_list_items_refuses_any_other_sort(store, order):
+    with pytest.raises(StoreError):
+        store.list_items(order=order)
+
+
+def test_sql_name_accepts_plain_names_only():
+    assert sql_name("quotes") == "quotes"
+    assert sql_name("_a1") == "_a1"
+    for bad in ("", "1a", "a b", "a;b", "a-b", "a.b", 'a"b', "a=1", "a\n", None):
+        with pytest.raises(StoreError):
+            sql_name(bad)

@@ -18,7 +18,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from core.store import Store, utcnow
+from core.store import Store, sql_name, utcnow
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS room_bookings (
@@ -132,7 +132,7 @@ def count_table_covers_in_window(store: Store, date_: str, window_start: str,
 # reads for tools/report.py and workflows/80-review.md
 # --------------------------------------------------------------------------
 def counts_by_kind(store: Store, table: str) -> dict[str, int]:
-    rows = store.db.execute(f"SELECT status, COUNT(*) AS n FROM {table} GROUP BY status").fetchall()
+    rows = store.db.execute(f"SELECT status, COUNT(*) AS n FROM {sql_name(table)} GROUP BY status").fetchall()
     return {r["status"]: r["n"] for r in rows}
 
 
